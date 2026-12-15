@@ -726,4 +726,171 @@ run('api_cambiarClave',K,a,'mia').then(function(r){if(!r.ok){msg('ck-m','er',r.e
     }).catch(function (e) { err('pf-t', e); });
   };
 })();
+
+/* BAT PWA v3: marcación de turno del escolta, seguimiento de turnos y carga de programación */
+(function () {
+  var NEW3 = ['mt', 'tur', 'prg'], TU = null, PR = null, XL = null;
+  var st = document.createElement('style');
+  st.textContent = '.mt-b{display:flex;gap:10px;margin:12px 0}.mt-b button{flex:1;padding:16px 8px;font-size:16px;font-weight:800}.mt-big{font-size:28px;font-weight:800;letter-spacing:.02em}' +
+    '.fl3{border:2px dashed #0284c7;border-radius:14px;padding:16px;text-align:center;background:rgba(2,132,199,.06)}';
+  document.head.appendChild(st);
+  document.querySelector('main').insertAdjacentHTML('beforeend',
+    '<section id="t-mt" hidden><div id="mt-body"></div></section><section id="t-tur" hidden><div id="tur-body"></div></section><section id="t-prg" hidden><div id="prg-body"></div></section>');
+
+  function tg(c, t) { return '<span class="tg ' + c + '">' + esc(t) + '</span>'; }
+  function fch(s) { var p = String(s || '').split('-'); return p.length === 3 ? p[2] + '/' + p[1] + '/' + p[0] : s; }
+  function er(id, e) { $(id).innerHTML = '<div class="msg er">' + esc(e.message || e) + '</div>'; }
+  function lsGet(k) { try { return localStorage.getItem(k) || ''; } catch (e) { return ''; } }
+  function lsSet(k, v) { try { localStorage.setItem(k, v); } catch (e) {} }
+
+  var ver2 = window.ver;
+  window.ver = function (t) {
+    if (NEW3.indexOf(t) < 0) { NEW3.forEach(function (x) { var s = $('t-' + x); if (s) s.hidden = true; }); return ver2(t); }
+    document.querySelectorAll('main>section').forEach(function (s) { s.hidden = (s.id !== 't-' + t); });
+    document.querySelectorAll('nav.bar button').forEach(function (x) { x.className = (x.id === 'b-' + t ? 'on' : ''); });
+    window.scrollTo(0, 0);
+    if (t === 'mt') pintaMt(); if (t === 'tur') cargarTur(TU ? TU.fecha : hoy()); if (t === 'prg') cargarPrg();
+  };
+  var extra2 = window.extra;
+  window.extra = function () {
+    extra2();
+    var btn = function (t, n, i) { return '<button data-t="' + t + '" id="b-' + t + '"><i>' + ic(i, 22) + '</i>' + n + '</button>'; };
+    if (ROL === 'campo' && !$('b-mt')) {
+      $('tabs').insertAdjacentHTML('afterbegin', btn('mt', 'Mi turno', 'cal'));
+      setTimeout(function () { ver('mt'); }, 80);
+    }
+    if ((ROL === 'coord' || ROL === 'admin') && !$('b-tur')) {
+      var h = $('b-hoy'); var ins = btn('tur', 'Turnos', 'radar') + btn('prg', 'Programación', 'file');
+      if (h) h.insertAdjacentHTML('afterend', ins); else $('tabs').insertAdjacentHTML('afterbegin', ins);
+    }
+  };
+
+  /* ---------- Mi turno (escolta) ---------- */
+  function pintaMt() {
+    var pers = (typeof L !== 'undefined' && L.personas) ? L.personas : [], sel = lsGet('bat_mt_p');
+    $('mt-body').innerHTML = '<div class="card"><h3><span class="ib">' + ic('cal', 20) + '</span>Mi turno</h3>' +
+      '<label>¿Quién eres?</label><input id="mt-p" list="mt-dl" placeholder="Escribe tu nombre" value="' + esc(sel) + '" onchange="mtCambia()"><datalist id="mt-dl">' +
+      pers.map(function (p) { return '<option value="' + esc(p.n) + '">'; }).join('') + '</datalist><div id="mt-e"></div></div><div id="mt-h"></div>';
+    if (sel) mtCargar();
+  }
+  window.mtCambia = function () { lsSet('bat_mt_p', $('mt-p').value.trim()); mtCargar(); };
+  function mtCargar() {
+    var p = $('mt-p').value.trim(); if (!p) return;
+    $('mt-e').innerHTML = '<div class="small">Consultando…</div>';
+    run('api_miTurno', K, { persona: p }).then(function (r) {
+      if (!r.ok) { $('mt-e').innerHTML = '<div class="msg er">' + esc(r.error) + '</div>'; return; }
+      var h = '<div class="small" style="margin-top:8px">' + esc(r.persona) + ' · ' + esc(r.sitio) + '</div>' +
+        '<div class="small">Programado hoy: <b>' + (r.hoyCodigo ? esc(r.hoyCodigo) + (r.hoyHoras ? ' (' + r.hoyHoras + ' h)' : '') : 'sin programación') + '</b></div>';
+      if (r.enCurso) h += '<div class="bn g" style="margin-top:10px">Turno en curso desde <b>' + esc(r.enCurso.inicio) + '</b></div>';
+      h += '<div class="mt-b"><button class="btn" ' + (r.enCurso ? 'disabled' : '') + ' onclick="mtIni()">Iniciar turno</button><button class="btn sec" ' + (r.enCurso ? '' : 'disabled') + ' onclick="mtFin()">Finalizar turno</button></div><div id="mt-m"></div>';
+      $('mt-e').innerHTML = h;
+      $('mt-h').innerHTML = r.ultimos.length ? '<div class="card"><h3>Mis últimos turnos</h3>' + r.ultimos.map(function (u) { return '<div class="l1"><span>' + fch(u.f) + ' · ' + esc(u.ini) + ' → ' + esc(u.fin || '…') + '</span><b>' + (u.real ? u.real + ' h' : '') + '</b></div>' + (u.x ? '<div class="small">' + tg('pe', u.x + ' h extra · ' + u.e) + '</div>' : ''); }).join('') + '</div>' : '';
+    }).catch(function (e) { er('mt-e', e); });
+  }
+  window.mtIni = function () {
+    msg('mt-m', 'av', 'Registrando inicio…');
+    run('api_iniciarTurno', K, { persona: $('mt-p').value.trim() }).then(function (r) {
+      if (!r.ok) { msg('mt-m', 'er', r.error); return; } mtCargar();
+    }).catch(function (e) { msg('mt-m', 'er', e.message); });
+  };
+  window.mtFin = function () {
+    if (!confirm('¿Finalizar tu turno ahora?')) return;
+    msg('mt-m', 'av', 'Registrando fin…');
+    run('api_finalizarTurno', K, { persona: $('mt-p').value.trim() }).then(function (r) {
+      if (!r.ok) { msg('mt-m', 'er', r.error); return; }
+      mtCargar(); setTimeout(function () { if ($('mt-m')) msg('mt-m', r.extra ? 'av' : 'ok', 'Turno cerrado: ' + r.horas + ' h (programado ' + r.prog + ' h).' + (r.extra ? ' Quedó ' + r.extra + ' h extra por confirmar con tu coordinador.' : '')); }, 1500);
+    }).catch(function (e) { msg('mt-m', 'er', e.message); });
+  };
+
+  /* ---------- Turnos (coordinador / administrador) ---------- */
+  window.cargarTur = function (f) {
+    $('tur-body').innerHTML = '<div class="card small">Cargando…</div>';
+    run('api_turnos7', K, f || hoy()).then(function (r) { TU = r; pintaTur(); }).catch(function (e) { er('tur-body', e); });
+  };
+  function pintaTur() {
+    var r = TU, h = '<div class="card"><h3><span class="ib">' + ic('radar', 20) + '</span>Turnos del día</h3><div class="row"><div><label>Fecha</label><input type="date" max="' + r.hoy + '" value="' + r.fecha + '" onchange="cargarTur(this.value)"></div><div><label>&nbsp;</label><button class="btn sm sec" onclick="cargarTur(TU.fecha)">Actualizar</button></div></div>' +
+      '<div class="small">En curso, terminados y quiénes estaban programados y no han iniciado.</div></div>';
+    if (r.extras.length) {
+      h += '<div class="card"><h3>Extras por confirmar (' + r.extras.length + ')</h3><div class="small">Se calculan con la hora real de inicio y fin frente al turno programado. Al confirmar pasan a horas extra y a la prefactura.</div>' +
+        r.extras.map(function (x) { return '<div class="al"><b>' + esc(x.n) + '</b> · ' + esc(x.s) + ' · ' + fch(x.f) + '<br>' + x.x + ' h extra (turno ' + esc(x.ini) + ' → ' + esc(x.fin) + ', programado ' + x.prog + ' h)<div class="hrow2" style="margin-top:6px"><button class="btn sm" onclick="turExtra(\'' + esc(x.id) + '\',true)">Confirmar</button><button class="btn sm sec" onclick="turExtra(\'' + esc(x.id) + '\',false)">Rechazar</button></div></div>'; }).join('') + '<div id="tur-m"></div></div>';
+    }
+    h += '<div class="card"><h3>Marcaciones (' + r.items.length + ')</h3>' + (r.items.length ? r.items.map(function (m) {
+      return '<div class="l1"><span><b>' + esc(m.n) + '</b><div class="small">' + esc(m.s) + ' · ' + esc(m.cod || 'sin programar') + ' · ' + esc(m.ini) + ' → ' + esc(m.fin || 'en curso') + (m.real ? ' · ' + m.real + ' h' : '') + '</div></span>' + tg(m.e === 'EN CURSO' ? 'ok' : /EXTRA/.test(m.e) ? 'pe' : 'ab', m.e) + '</div>';
+    }).join('') : '<div class="small">Nadie ha marcado inicio este día.</div>') + '</div>';
+    h += '<div class="card"><h3>Programados sin iniciar (' + r.sinIniciar.length + ')</h3>' + (r.sinIniciar.length ? r.sinIniciar.map(function (x) { return '<div class="l1"><span>' + esc(x.n) + '<div class="small">' + esc(x.s) + '</div></span>' + tg('fl', x.cod) + '</div>'; }).join('') : '<div class="small">Todos los programados ya iniciaron.</div>') + '</div>';
+    $('tur-body').innerHTML = h;
+  }
+  window.turExtra = function (id, ap) {
+    if (!confirm(ap ? '¿Confirmar este extra? Pasará a horas extra y a la prefactura.' : '¿Rechazar este extra?')) return;
+    run('api_decidirExtra7', K, id, ap).then(function (r) { if (r.ok) cargarTur(TU.fecha); else msg('tur-m', 'er', r.error); }).catch(function (e) { msg('tur-m', 'er', e.message); });
+  };
+
+  /* ---------- Programación ---------- */
+  function cargarXlsx() {
+    if (window.XLSX) return Promise.resolve();
+    return new Promise(function (ok, no) {
+      var s = document.createElement('script'); s.src = 'https://cdn.jsdelivr.net/npm/xlsx@0.18.5/dist/xlsx.full.min.js';
+      s.onload = ok; s.onerror = function () { no(new Error('No pude cargar el lector de Excel. Revisa tu conexión.')); }; document.head.appendChild(s);
+    });
+  }
+  function nrm(x) { return String(x == null ? '' : x).normalize('NFD').replace(/[̀-ͯ]/g, '').toUpperCase().replace(/\s+/g, ' ').trim(); }
+  function leer(file) {
+    return cargarXlsx().then(function () { return file.arrayBuffer(); }).then(function (b) {
+      var wb = XLSX.read(b, { type: 'array' }), nm = wb.SheetNames.filter(function (n) { return /PROGRAM/i.test(n); })[0] || wb.SheetNames[0];
+      var rows = XLSX.utils.sheet_to_json(wb.Sheets[nm], { header: 1, raw: false, defval: '' }), hr = -1, cn = -1;
+      for (var i = 0; i < Math.min(rows.length, 15) && hr < 0; i++) for (var j = 0; j < rows[i].length; j++) if (/^NOMBRES/.test(nrm(rows[i][j]))) { hr = i; cn = j; break; }
+      if (hr < 0) throw new Error('No encontré el encabezado «Nombres y apellidos». Usa el formato de PROGRAMACION_BAT.');
+      var d1 = -1; for (var c = cn + 1; c < rows[hr].length; c++) if (String(rows[hr][c]).trim() === '1') { d1 = c; break; }
+      if (d1 < 0) throw new Error('No encontré la columna del día 1 en el encabezado.');
+      var cs = -1; rows[hr].forEach(function (x, ix) { if (cs < 0 && /^SITIO/.test(nrm(x))) cs = ix; });
+      var filas = [];
+      for (var r = hr + 1; r < rows.length; r++) { var n = String(rows[r][cn] || '').trim(); if (!n) continue; filas.push({ sitio: cs >= 0 ? rows[r][cs] : '', nombre: n, dias: rows[r].slice(d1, d1 + 31) }); }
+      return { filas: filas, hoja: nm };
+    });
+  }
+  window.cargarPrg = function () {
+    var adm = ROL === 'admin', h = '<div class="card"><h3><span class="ib">' + ic('file', 20) + '</span>Programación del periodo</h3>' +
+      '<div class="small">Sube el Excel con el mismo formato de PROGRAMACION_BAT (sitio, cargo, nombres y un código por día). El sistema compara contra la programación del libro, muestra los cambios y ' + (adm ? 'tú los apruebas.' : 'el administrador los aprueba antes de entrar al libro.') + ' La cédula nunca se envía.</div>' +
+      '<div class="fl3" style="margin-top:10px"><input id="prg-f" type="file" accept=".xlsx,.xls" onchange="prgSubir(this)"></div><div id="prg-m"></div></div><div id="prg-r"></div><div id="prg-l"></div>';
+    $('prg-body').innerHTML = h; prgLista();
+  };
+  window.prgSubir = function (inp) {
+    var f = inp.files && inp.files[0]; if (!f) return;
+    msg('prg-m', 'av', 'Leyendo archivo…');
+    leer(f).then(function (d) {
+      msg('prg-m', 'av', 'Comparando ' + d.filas.length + ' filas con el libro…');
+      return run('api_subirProgramacion', K, { filas: d.filas });
+    }).then(function (r) {
+      if (!r.ok) { msg('prg-m', 'er', r.error); return; }
+      msg('prg-m', r.id ? 'ok' : 'av', r.aviso || 'Carga enviada: queda pendiente de aprobación del administrador.');
+      pintaRes(r); prgLista(); inp.value = '';
+    }).catch(function (e) { msg('prg-m', 'er', e.message); });
+  };
+  function pintaRes(r) {
+    var s = r.resumen, h = '<div class="card"><h3>Lo que detectó</h3><div class="sg-k"><div><small>Filas leídas</small><b>' + s.personas + '</b></div><div><small>Con cambios</small><b>' + s.conCambios + '</b></div><div><small>Sin cambios</small><b>' + s.sinCambios + '</b></div></div>' +
+      (s.noReconocidas.length ? '<div class="al a"><b>No están en el libro (no se cargan):</b> ' + s.noReconocidas.map(esc).join(', ') + '</div>' : '') +
+      (s.fueraDeTuCiudad.length ? '<div class="al"><b>De otra ciudad (no se cargan):</b> ' + s.fueraDeTuCiudad.map(esc).join(', ') + '</div>' : '') +
+      (s.codigosNuevos.length ? '<div class="al"><b>Códigos que el libro no usa:</b> ' + s.codigosNuevos.map(esc).join(', ') + '. Revísalos.</div>' : '') + detalle(r.cambios) + '</div>';
+    $('prg-r').innerHTML = h;
+  }
+  function detalle(c) {
+    return (c || []).map(function (x) { return '<div class="small" style="margin-top:6px"><b>' + esc(x.n) + '</b> · ' + esc(x.s) + '<br>' + x.ch.slice(0, 12).map(function (d) { return 'día ' + d.d + ': ' + esc(d.a || '—') + ' → <b>' + esc(d.b) + '</b>'; }).join(' · ') + (x.ch.length > 12 ? ' · … +' + (x.ch.length - 12) : '') + '</div>'; }).join('');
+  }
+  function prgLista() {
+    run('api_progPendientes', K).then(function (r) {
+      PR = r; var adm = ROL === 'admin';
+      $('prg-l').innerHTML = '<div class="card"><h3>Cargas recientes</h3>' + (r.lista.length ? r.lista.map(function (x) {
+        return '<div class="l1"><span><b>' + esc(x.fecha) + '</b> · ' + esc(x.por) + '<div class="small">' + x.personas + ' personas · ' + x.cambios + ' celdas</div></span>' + tg(x.estado === 'PENDIENTE' ? 'pe' : x.estado === 'APROBADA' ? 'ok' : 'fl', x.estado) + '</div>' +
+          (adm && x.estado === 'PENDIENTE' ? detalle(x.detalle) + '<div class="hrow2" style="margin-top:6px"><button class="btn sm" onclick="prgDecide(\'' + esc(x.id) + '\',true)">Aprobar y cargar al libro</button><button class="btn sm sec" onclick="prgDecide(\'' + esc(x.id) + '\',false)">Rechazar</button></div>' : '');
+      }).join('') : '<div class="small">Aún no hay cargas.</div>') + '<div id="prg-d"></div></div>';
+    }).catch(function (e) { er('prg-l', e); });
+  }
+  window.prgDecide = function (id, ap) {
+    if (!confirm(ap ? '¿Aprobar? Se escribirán estos códigos en la hoja PROGRAMACION del libro.' : '¿Rechazar esta carga?')) return;
+    run('api_decidirProgramacion', K, id, ap).then(function (r) {
+      if (!r.ok) { msg('prg-d', 'er', r.error); return; }
+      msg('prg-d', 'ok', ap ? 'Programación cargada al libro (' + r.celdas + ' celdas).' : 'Carga rechazada.'); setTimeout(prgLista, 1200);
+    }).catch(function (e) { msg('prg-d', 'er', e.message); });
+  };
+})();
 </script></body></html>
