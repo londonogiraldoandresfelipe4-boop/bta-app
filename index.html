@@ -528,7 +528,7 @@ run('api_cambiarClave',K,a,'mia').then(function(r){if(!r.ok){msg('ck-m','er',r.e
 
 /* BAT PWA v2: asistencia diaria del coordinador, seguimiento del administrador y paquete de prefactura */
 (function () {
-  var AS = null, SEG = null, PK = null, TF = null;
+  var AS = null, SEG = null, PK = null, TF = null, CAL = null;
   var EC = { 'TRABAJÓ': 'ok', 'DESCANSO': 'ab', 'AUSENTE': 'fl', 'INCAPACIDAD': 'pe', 'VACACIONES': 'ab', 'PERMISO': 'pe' };
   var NEW = ['hoy', 'seg', 'pf'];
 
@@ -541,7 +541,9 @@ run('api_cambiarClave',K,a,'mia').then(function(r){if(!r.ok){msg('ck-m','er',r.e
     '.sg-h{display:flex;gap:4px;margin-top:6px}.sg-h span{flex:1;height:22px;border-radius:5px;font-size:10px;text-align:center;line-height:22px;color:#fff;font-weight:700}' +
     '.sg-k{display:flex;gap:10px;flex-wrap:wrap;margin-top:8px}.sg-k div{flex:1;min-width:90px;background:rgba(14,165,233,.08);border-radius:10px;padding:8px}.sg-k small{display:block;opacity:.7}' +
     '.tb2{width:100%;border-collapse:collapse;font-size:12.5px}.tb2 th,.tb2 td{padding:6px 4px;border-bottom:1px solid rgba(100,116,139,.25);text-align:left}.tb2 .r{text-align:right}.tb2 tfoot td{font-weight:800}' +
-    '@media print{nav,header,.noprint{display:none!important}}';
+    '.bn{padding:10px 12px;border-radius:12px;margin:10px 0;font-size:13px;font-weight:600}.bn.w{background:#fef3c7;color:#78350f}.bn.e{background:#fee2e2;color:#7f1d1d}.bn.i{background:#e0f2fe;color:#075985}.bn.g{background:#dcfce7;color:#14532d}' +
+    '.sug{font-size:11px;opacity:.75}.lk{opacity:.55}.al{border-left:4px solid #d97706;padding:6px 10px;margin:6px 0;background:rgba(217,119,6,.08);border-radius:0 8px 8px 0;font-size:12.5px}.al.a{border-color:#dc2626;background:rgba(220,38,38,.08)}' +
+    '.prt-h{display:none}@media print{nav,header,.noprint{display:none!important}.prt-h{display:block;border-bottom:3px solid #0284c7;margin-bottom:12px;padding-bottom:6px}.prt-h h2{margin:0;color:#0c4a6e}.card{box-shadow:none!important;border:1px solid #cbd5e1!important;break-inside:avoid}}';
   document.head.appendChild(st);
   document.querySelector('main').insertAdjacentHTML('beforeend',
     '<section id="t-hoy" hidden><div id="hoy-body"></div></section><section id="t-seg" hidden><div id="seg-body"></div></section><section id="t-pf" hidden><div id="pf-body"></div></section>');
@@ -578,24 +580,26 @@ run('api_cambiarClave',K,a,'mia').then(function(r){if(!r.ok){msg('ck-m','er',r.e
     run('api_asistencia', K, f || hoy()).then(function (r) { AS = r; pintaHoy(); }).catch(function (e) { err('hoy-body', e); });
   };
   function pintaHoy() {
-    var r = AS, mk = r.personas.filter(function (p) { return p.e; }).length;
+    var r = AS, mk = r.personas.filter(function (p) { return p.e; }).length, ns = r.personas.filter(function (p) { return !p.e && p.sug && !p.ap; }).length;
     var h = '<div class="card"><h3><span class="ib">' + ic('cal', 20) + '</span>Asistencia del día' + (r.nombre ? ' · ' + esc(r.nombre) : '') + '</h3>' +
       '<div class="row"><div><label>Fecha</label><input id="hy-f" type="date" max="' + r.hoy + '" value="' + r.fecha + '" onchange="cargarHoy(this.value)"></div><div><label>Marcados</label><div class="hy-pg"><b>' + mk + '</b> de ' + r.personas.length + '</div></div></div>' +
-      (r.cerrado ? '<div class="msg er">El periodo está cerrado.</div>' : '') +
+      (r.cerrado ? '<div class="bn e">El periodo está cerrado.</div>' : '') +
+      (r.fuera ? '<div class="bn e">Esta fecha está fuera del periodo vigente (' + fch(r.periodo.desde) + ' al ' + fch(r.periodo.hasta) + '). No se puede marcar. Si ya empezó un periodo nuevo, el administrador debe abrirlo en Seguimiento.</div>' : '') +
       '<div class="small" style="margin-top:6px">Marca el estado de cada persona. Si hubo horas extra usa «+ Extra». Los viáticos van en la pestaña Viáticos.</div>' +
-      '<div class="hrow2" style="margin-top:10px"><button class="btn sm sec" onclick="hoyTodos()">Todos TRABAJÓ</button><button class="btn sm" onclick="hoyGuardar()">Guardar asistencia</button></div><div id="hy-m"></div></div>';
+      '<div class="hrow2" style="margin-top:10px"><button class="btn sm sec" onclick="hoySug()">Aceptar sugeridos (' + ns + ')</button><button class="btn sm" onclick="hoyGuardar()"' + (r.fuera || r.cerrado ? ' disabled' : '') + '>Guardar asistencia</button></div><div id="hy-m"></div></div>';
     var sit = '';
     r.personas.forEach(function (p, i) {
       if (p.s !== sit) { sit = p.s; h += '<div class="hy-sit">' + esc(sit) + '</div>'; }
-      h += '<div class="card hy-p"><div class="hy-n"><b>' + esc(p.n) + '</b><div class="small">' + esc(p.cargo) + (p.x ? ' · ' + tgs('pe', p.x + ' h extra') : '') + '</div></div>' +
-        '<select id="hy-' + i + '" class="hy-s ' + (EC[p.e] || '') + '" onchange="hoyCambia(' + i + ')"><option value="">—</option>' +
+      var lk = p.ap || r.fuera || r.cerrado;
+      h += '<div class="card hy-p' + (lk ? ' lk' : '') + '"><div class="hy-n"><b>' + esc(p.n) + '</b><div class="small">' + esc(p.cargo) + (p.x ? ' · ' + tgs('pe', p.x + ' h extra') : '') + (p.ap ? ' · ' + tgs('ok', 'Aprobado') : '') + (!p.e && p.sug && !lk ? ' · <span class="sug">Sugerido: ' + p.sug + '</span>' : '') + '</div></div>' +
+        '<select id="hy-' + i + '" class="hy-s ' + (EC[p.e] || '') + '"' + (lk ? ' disabled' : '') + ' onchange="hoyCambia(' + i + ')"><option value="">—</option>' +
         r.estados.map(function (e) { return '<option' + (e === p.e ? ' selected' : '') + '>' + e + '</option>'; }).join('') + '</select>' +
-        '<button class="btn sm sec" onclick="hoyExtra(' + i + ')">+ Extra</button></div>';
+        '<button class="btn sm sec"' + (lk ? ' disabled' : '') + ' onclick="hoyExtra(' + i + ')">+ Extra</button></div>';
     });
     $('hoy-body').innerHTML = h;
   }
   window.hoyCambia = function (i) { var s = $('hy-' + i); AS.personas[i].e = s.value; AS.personas[i].d = true; s.className = 'hy-s ' + (EC[s.value] || ''); };
-  window.hoyTodos = function () { AS.personas.forEach(function (p) { if (!p.e) { p.e = 'TRABAJÓ'; p.d = true; } }); pintaHoy(); };
+  window.hoySug = function () { AS.personas.forEach(function (p) { if (!p.e && p.sug && !p.ap) { p.e = p.sug; p.d = true; } }); pintaHoy(); msg('hy-m', 'av', 'Sugeridos aplicados según la modalidad de cada persona. Revisa y pulsa Guardar.'); };
   window.hoyExtra = function (i) { ver('hora'); $('h-p').value = AS.personas[i].n; $('h-f').value = AS.fecha; };
   window.hoyGuardar = function () {
     var l = AS.personas.filter(function (p) { return p.d && p.e; }).map(function (p) { return { persona: p.n, estado: p.e }; });
@@ -603,24 +607,33 @@ run('api_cambiarClave',K,a,'mia').then(function(r){if(!r.ok){msg('ck-m','er',r.e
     msg('hy-m', 'av', 'Guardando…');
     run('api_marcarAsistencia', K, AS.fecha, l).then(function (r) {
       if (!r.ok) { msg('hy-m', 'er', r.error); return; }
-      cargarHoy(AS.fecha); setTimeout(function () { if ($('hy-m')) msg('hy-m', 'ok', 'Guardado: ' + r.guardadas + ' personas.'); }, 1800);
+      cargarHoy(AS.fecha); setTimeout(function () { if ($('hy-m')) msg('hy-m', r.bloqueadas ? 'av' : 'ok', 'Guardado: ' + r.guardadas + ' personas.' + (r.bloqueadas ? ' ' + r.bloqueadas + ' no se guardaron porque su sitio ya fue aprobado.' : '')); }, 1800);
     }).catch(function (e) { msg('hy-m', 'er', e.message); });
   };
 
   /* ---- SEGUIMIENTO (administrador) ---- */
   window.cargarSeg = function (f) {
     $('seg-body').innerHTML = '<div class="card small">Cargando…</div>';
-    run('api_seguimiento', K, f || hoy()).then(function (r) { SEG = r; pintaSeg(); }).catch(function (e) { err('seg-body', e); });
+    run('api_seguimiento', K, f || hoy()).then(function (r) { SEG = r; pintaSeg(); return run('api_calidad', K).then(function (c) { CAL = c; pintaCal(); }); }).catch(function (e) { err('seg-body', e); });
   };
   function col(a, b) { return b && a >= b ? '#16a34a' : a > 0 ? '#d97706' : '#dc2626'; }
   function pintaSeg() {
     var r = SEG, comp = r.sitios.filter(function (s) { return s.marcadas >= s.total; }).length, tx = 0, tv = 0, tp = 0;
     r.sitios.forEach(function (s) { tx += s.extras; tv += s.via.t; tp += s.via.pend; });
-    var h = '<div class="card"><h3><span class="ib">' + ic('radar', 20) + '</span>Seguimiento por sitio</h3><div class="row"><div><label>Fecha</label><input type="date" value="' + r.fecha + '" max="' + hoy() + '" onchange="cargarSeg(this.value)"></div><div><label>&nbsp;</label><button class="btn sm sec" onclick="cargarSeg(SEG.fecha)">Actualizar</button></div></div>' +
+    var pe = r.periodo, nap = r.sitios.filter(function (s) { return s.aprob; }).length, h = '';
+    h += '<div class="bn ' + (pe.vencido ? 'e' : pe.restan <= 3 ? 'w' : 'i') + '">Periodo ' + fch(pe.desde) + ' → ' + fch(pe.hasta) + ' · ' + (pe.vencido ? 'ya terminó: aprueba los sitios y abre el nuevo periodo' : pe.restan === 0 ? 'termina hoy' : 'faltan ' + pe.restan + ' días') + '</div>';
+    h += '<div class="card"><h3>Cierre del periodo</h3><div class="small">Sitios aprobados: <b>' + nap + ' de ' + r.sitios.length + '</b>. Al aprobar un sitio se bloquea la carga de turnos y horas extra de ese sitio. Descarga las prefacturas antes de abrir el nuevo periodo.</div>' +
+      '<div class="hrow2" style="margin-top:8px"><button class="btn sm sec" onclick="segNuevo()">Abrir nuevo periodo</button></div><div id="sg-m"></div></div>';
+    if (r.nAlertas) {
+      h += '<div class="card"><h3>Alertas de cruce (' + r.nAlertas + ')</h3><div class="small">Horas extra que no cuadran con la asistencia o sin tarifa.</div>' + r.alertas.slice(0, 20).map(function (a) { return '<div class="al' + (a.sev === 'alta' ? ' a' : '') + '"><b>' + esc(a.persona) + '</b> · ' + esc(a.sitio) + ' · ' + fch(a.fecha) + '<br>' + esc(a.txt) + '</div>'; }).join('') + (r.nAlertas > 20 ? '<div class="small">… y ' + (r.nAlertas - 20) + ' más (ver en Prefactura por sitio).</div>' : '') + '</div>';
+    } else h += '<div class="bn g">Sin alertas de cruce.</div>';
+    h += '<div id="sg-cal"></div>';
+    h += '<div class="card"><h3><span class="ib">' + ic('radar', 20) + '</span>Seguimiento por sitio</h3><div class="row"><div><label>Fecha</label><input type="date" value="' + r.fecha + '" max="' + hoy() + '" onchange="cargarSeg(this.value)"></div><div><label>&nbsp;</label><button class="btn sm sec" onclick="cargarSeg(SEG.fecha)">Actualizar</button></div></div>' +
       '<div class="sg-k"><div><small>Sitios completos</small><b>' + comp + ' de ' + r.sitios.length + '</b></div><div><small>Horas extra</small><b>' + tx + ' h</b></div><div><small>Viáticos del día</small><b>' + money(tv) + '</b></div><div><small>Recibos por decidir</small><b>' + tp + '</b></div></div></div>';
-    r.sitios.forEach(function (s) {
+    r.sitios.forEach(function (s, i) {
       var pc = s.total ? Math.round(100 * s.marcadas / s.total) : 0;
       h += '<div class="card"><div class="l1"><b>' + esc(s.sitio) + '</b>' + tgs(s.marcadas >= s.total ? 'ok' : s.marcadas ? 'pe' : 'fl', s.marcadas + '/' + s.total + ' marcados') + '</div>' +
+        '<div class="small">' + (s.aprob ? tgs('ok', 'Aprobado para facturar') : '') + (s.altas ? ' ' + tgs('fl', s.altas + ' alertas altas') : '') + (s.medias ? ' ' + tgs('pe', s.medias + ' medias') : '') + ' <button class="btn sm sec" onclick="segAprobar(' + i + ')">' + (s.aprob ? 'Reabrir' : 'Aprobar sitio') + '</button></div>' +
         '<div class="small">' + (s.coord ? 'Coordinador: ' + esc(s.coord) : 'Sin coordinador asignado a este sitio (Ajustes)') + '</div>' +
         '<div class="sg-bar"><b style="display:block;height:100%;width:' + pc + '%;background:' + col(s.marcadas, s.total) + '"></b></div>' +
         '<div class="small">Trabajaron ' + s.trabajaron + ' · Horas extra ' + s.extras + ' h · Viáticos ' + s.via.n + ' (' + money(s.via.t) + ')' + (s.via.pend ? ' · ' + s.via.pend + ' por decidir' : '') + '</div>' +
@@ -629,6 +642,32 @@ run('api_cambiarClave',K,a,'mia').then(function(r){if(!r.ok){msg('ck-m','er',r.e
     });
     $('seg-body').innerHTML = h;
   }
+
+  function pintaCal() {
+    var c = CAL, el = $('sg-cal'); if (!el || !c) return;
+    var n = c.sinTarifa.length + c.tarifaInvalida.length + c.sitiosSinCoordinador.length + c.coordinadoresSinCiudad.length;
+    if (!n) { el.innerHTML = '<div class="bn g">Tarifas y coordinadores completos.</div>'; return; }
+    el.innerHTML = '<div class="card"><h3>Calidad de datos (' + n + ')</h3>' +
+      (c.sinTarifa.length ? '<div class="al a"><b>' + c.sinTarifa.length + ' personas activas sin puesto de tarifa</b> (sus horas extra no se cobran): ' + c.sinTarifa.map(function (p) { return esc(p.n) + ' (' + esc(p.c) + ')'; }).join(', ') + '</div>' : '') +
+      (c.tarifaInvalida.length ? '<div class="al a"><b>Puesto de tarifa que no existe en TARIFAS:</b> ' + c.tarifaInvalida.map(function (p) { return esc(p.n) + ' → ' + esc(p.puesto); }).join(', ') + '</div>' : '') +
+      (c.sitiosSinCoordinador.length ? '<div class="al"><b>Sitios sin coordinador asignado:</b> ' + c.sitiosSinCoordinador.map(esc).join(', ') + ' (asígnalo en Ajustes con su ciudad)</div>' : '') +
+      (c.coordinadoresSinCiudad.length ? '<div class="al"><b>Coordinadores sin ciudad:</b> ' + c.coordinadoresSinCiudad.map(esc).join(', ') + '</div>' : '') + '</div>';
+  }
+  window.segAprobar = function (i, forzar) {
+    var s = SEG.sitios[i], ap = !s.aprob;
+    if (!forzar && !confirm((ap ? 'Aprobar ' : 'Reabrir ') + s.sitio + (ap ? '? Se bloqueará la carga de turnos y horas extra de este sitio.' : '? Los coordinadores podrán volver a cargar.'))) return;
+    run('api_aprobarSitio', K, s.sitio, ap, !!forzar).then(function (r) {
+      if (r.ok) { cargarSeg(SEG.fecha); return; }
+      if (r.alertas && confirm(r.error + '\n\n¿Aprobar de todos modos?')) segAprobar(i, true); else if (!r.alertas) msg('sg-m', 'er', r.error);
+    }).catch(function (e) { msg('sg-m', 'er', e.message); });
+  };
+  window.segNuevo = function (forzar) {
+    if (!forzar && !confirm('¿Abrir el nuevo periodo? Antes descarga las prefacturas del periodo actual. La programación y las horas extra del libro hay que actualizarlas según el paso a paso de INICIO.')) return;
+    run('api_nuevoPeriodo', K, !!forzar).then(function (r) {
+      if (r.ok) { msg('sg-m', 'ok', 'Nuevo periodo: ' + fch(r.desde) + ' → ' + fch(r.hasta)); setTimeout(function () { cargarSeg(hoy()); }, 1200); return; }
+      if (r.pendientes && confirm(r.error + '\n\n¿Abrir de todos modos?')) segNuevo(true); else if (!r.pendientes) msg('sg-m', 'er', r.error);
+    }).catch(function (e) { msg('sg-m', 'er', e.message); });
+  };
 
   /* ---- PREFACTURA: calcular, descargar e imprimir ---- */
   window.cargarPf = function () {
@@ -644,7 +683,10 @@ run('api_cambiarClave',K,a,'mia').then(function(r){if(!r.ok){msg('ck-m','er',r.e
   };
   function pintaPf() {
     var r = PK, p = r.previa, tv = 0; r.viaticos.forEach(function (v) { tv += v.valor; });
-    var h = '<div class="card"><h3>' + esc(r.sitio) + '</h3><div class="small">Periodo ' + fch(r.desde) + ' → ' + fch(r.hasta) + (p.numero ? ' · ' + esc(p.numero) : '') + '</div>' +
+    var h = '<div class="prt-h"><h2>Prefactura · ' + esc(r.sitio) + '</h2><div>Cliente BAT · Periodo ' + fch(r.desde) + ' al ' + fch(r.hasta) + ' · Generada ' + new Date().toLocaleDateString('es-CO') + '</div></div>' +
+      (r.aprobado ? '<div class="bn g">Sitio aprobado para facturar.</div>' : '<div class="bn w noprint">Este sitio aún no está aprobado. Apruébalo en Seguimiento cuando las alertas estén resueltas.</div>') +
+      (r.alertas && r.alertas.length ? '<div class="card noprint"><h3>Alertas del sitio (' + r.alertas.length + ')</h3>' + r.alertas.slice(0, 15).map(function (a) { return '<div class="al' + (a.sev === 'alta' ? ' a' : '') + '"><b>' + esc(a.persona) + '</b> · ' + fch(a.fecha) + ' · ' + esc(a.txt) + '</div>'; }).join('') + '</div>' : '') +
+      '<div class="card"><h3>' + esc(r.sitio) + '</h3><div class="small">Periodo ' + fch(r.desde) + ' → ' + fch(r.hasta) + (p.numero ? ' · ' + esc(p.numero) : '') + '</div>' +
       '<div class="hrow2 noprint" style="margin-top:8px"><button class="btn sm" onclick="pfCsv()">Descargar CSV</button><button class="btn sm sec" onclick="window.print()">Imprimir</button></div></div>';
     h += '<div class="card"><h3>Horas extra</h3>' + (p.lineas.length ? '<table class="tb2"><thead><tr><th>Persona</th><th class="r">Diurna</th><th class="r">Nocturna</th><th class="r">Dom/F D</th><th class="r">Dom/F N</th><th class="r">Total</th></tr></thead><tbody>' +
       p.lineas.map(function (l) { return '<tr><td>' + esc(l.nombre) + '<div class="small">' + esc(l.cargo) + '</div></td>' + l.h.map(function (x) { return '<td class="r">' + (Number(x) || '') + '</td>'; }).join('') + '<td class="r">' + money(l.total) + '</td></tr>'; }).join('') + '</tbody></table>' : '<div class="small">Sin horas extra en el periodo.</div>') +
