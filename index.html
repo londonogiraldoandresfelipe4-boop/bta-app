@@ -525,4 +525,163 @@ run('api_cambiarClave',K,a,'mia').then(function(r){if(!r.ok){msg('ck-m','er',r.e
     }).catch(function () { });
   }
 })();
+
+/* BAT PWA v2: asistencia diaria del coordinador, seguimiento del administrador y paquete de prefactura */
+(function () {
+  var AS = null, SEG = null, PK = null, TF = null;
+  var EC = { 'TRABAJÓ': 'ok', 'DESCANSO': 'ab', 'AUSENTE': 'fl', 'INCAPACIDAD': 'pe', 'VACACIONES': 'ab', 'PERMISO': 'pe' };
+  var NEW = ['hoy', 'seg', 'pf'];
+
+  var st = document.createElement('style');
+  st.textContent = '.hy-sit{margin:16px 2px 6px;font-weight:800;letter-spacing:.04em;font-size:12px;text-transform:uppercase;color:var(--mut,#64748b)}' +
+    '.hy-p{display:flex;align-items:center;gap:8px;padding:10px 12px;margin:6px 0}.hy-n{flex:1;min-width:0}.hy-n b{display:block;font-size:14px;overflow:hidden;text-overflow:ellipsis}' +
+    '.hy-s{width:128px;padding:8px 6px;border-radius:10px;border:1.5px solid #cbd5e1;font-weight:700;font-size:12px}' +
+    '.hy-s.ok{background:#dcfce7;border-color:#16a34a;color:#14532d}.hy-s.ab{background:#e0f2fe;border-color:#0284c7;color:#075985}.hy-s.fl{background:#fee2e2;border-color:#dc2626;color:#7f1d1d}.hy-s.pe{background:#fef3c7;border-color:#d97706;color:#78350f}' +
+    '.hy-pg{font-size:15px;padding-top:10px}.sg-bar{height:10px;border-radius:6px;background:#e2e8f0;overflow:hidden;margin:8px 0}' +
+    '.sg-h{display:flex;gap:4px;margin-top:6px}.sg-h span{flex:1;height:22px;border-radius:5px;font-size:10px;text-align:center;line-height:22px;color:#fff;font-weight:700}' +
+    '.sg-k{display:flex;gap:10px;flex-wrap:wrap;margin-top:8px}.sg-k div{flex:1;min-width:90px;background:rgba(14,165,233,.08);border-radius:10px;padding:8px}.sg-k small{display:block;opacity:.7}' +
+    '.tb2{width:100%;border-collapse:collapse;font-size:12.5px}.tb2 th,.tb2 td{padding:6px 4px;border-bottom:1px solid rgba(100,116,139,.25);text-align:left}.tb2 .r{text-align:right}.tb2 tfoot td{font-weight:800}' +
+    '@media print{nav,header,.noprint{display:none!important}}';
+  document.head.appendChild(st);
+  document.querySelector('main').insertAdjacentHTML('beforeend',
+    '<section id="t-hoy" hidden><div id="hoy-body"></div></section><section id="t-seg" hidden><div id="seg-body"></div></section><section id="t-pf" hidden><div id="pf-body"></div></section>');
+
+  /* ---- navegación ---- */
+  var ver1 = window.ver;
+  window.ver = function (t) {
+    if (NEW.indexOf(t) < 0) { NEW.forEach(function (x) { var s = $('t-' + x); if (s) s.hidden = true; }); return ver1(t); }
+    document.querySelectorAll('main>section').forEach(function (s) { s.hidden = (s.id !== 't-' + t); });
+    document.querySelectorAll('nav.bar button').forEach(function (x) { x.className = (x.id === 'b-' + t ? 'on' : ''); });
+    window.scrollTo(0, 0);
+    if (t === 'hoy') cargarHoy(AS ? AS.fecha : hoy());
+    if (t === 'seg') cargarSeg(SEG ? SEG.fecha : hoy());
+    if (t === 'pf') cargarPf();
+  };
+  var extra1 = window.extra;
+  window.extra = function () {
+    extra1();
+    if ((ROL === 'coord' || ROL === 'admin') && !$('b-hoy')) {
+      var btn = function (t, n, i) { return '<button data-t="' + t + '" id="b-' + t + '"><i>' + ic(i, 22) + '</i>' + n + '</button>'; };
+      $('tabs').insertAdjacentHTML('afterbegin', btn('hoy', 'Hoy', 'cal') + (ROL === 'admin' ? btn('seg', 'Seguimiento', 'radar') + btn('pf', 'Prefactura', 'file') : ''));
+      var bt = $('b-turno'); if (bt) bt.hidden = true;
+      setTimeout(function () { ver(ROL === 'admin' ? 'seg' : 'hoy'); }, 60);
+    }
+  };
+
+  function err(id, e) { $(id).innerHTML = '<div class="msg er">' + esc(e.message || e) + '</div>'; }
+  function tgs(c, t) { return '<span class="tg ' + c + '">' + esc(t) + '</span>'; }
+  function fch(s) { var p = String(s || '').split('-'); return p.length === 3 ? p[2] + '/' + p[1] + '/' + p[0] : s; }
+
+  /* ---- HOY: asistencia diaria por persona ---- */
+  window.cargarHoy = function (f) {
+    $('hoy-body').innerHTML = '<div class="card small">Cargando…</div>';
+    run('api_asistencia', K, f || hoy()).then(function (r) { AS = r; pintaHoy(); }).catch(function (e) { err('hoy-body', e); });
+  };
+  function pintaHoy() {
+    var r = AS, mk = r.personas.filter(function (p) { return p.e; }).length;
+    var h = '<div class="card"><h3><span class="ib">' + ic('cal', 20) + '</span>Asistencia del día' + (r.nombre ? ' · ' + esc(r.nombre) : '') + '</h3>' +
+      '<div class="row"><div><label>Fecha</label><input id="hy-f" type="date" max="' + r.hoy + '" value="' + r.fecha + '" onchange="cargarHoy(this.value)"></div><div><label>Marcados</label><div class="hy-pg"><b>' + mk + '</b> de ' + r.personas.length + '</div></div></div>' +
+      (r.cerrado ? '<div class="msg er">El periodo está cerrado.</div>' : '') +
+      '<div class="small" style="margin-top:6px">Marca el estado de cada persona. Si hubo horas extra usa «+ Extra». Los viáticos van en la pestaña Viáticos.</div>' +
+      '<div class="hrow2" style="margin-top:10px"><button class="btn sm sec" onclick="hoyTodos()">Todos TRABAJÓ</button><button class="btn sm" onclick="hoyGuardar()">Guardar asistencia</button></div><div id="hy-m"></div></div>';
+    var sit = '';
+    r.personas.forEach(function (p, i) {
+      if (p.s !== sit) { sit = p.s; h += '<div class="hy-sit">' + esc(sit) + '</div>'; }
+      h += '<div class="card hy-p"><div class="hy-n"><b>' + esc(p.n) + '</b><div class="small">' + esc(p.cargo) + (p.x ? ' · ' + tgs('pe', p.x + ' h extra') : '') + '</div></div>' +
+        '<select id="hy-' + i + '" class="hy-s ' + (EC[p.e] || '') + '" onchange="hoyCambia(' + i + ')"><option value="">—</option>' +
+        r.estados.map(function (e) { return '<option' + (e === p.e ? ' selected' : '') + '>' + e + '</option>'; }).join('') + '</select>' +
+        '<button class="btn sm sec" onclick="hoyExtra(' + i + ')">+ Extra</button></div>';
+    });
+    $('hoy-body').innerHTML = h;
+  }
+  window.hoyCambia = function (i) { var s = $('hy-' + i); AS.personas[i].e = s.value; AS.personas[i].d = true; s.className = 'hy-s ' + (EC[s.value] || ''); };
+  window.hoyTodos = function () { AS.personas.forEach(function (p) { if (!p.e) { p.e = 'TRABAJÓ'; p.d = true; } }); pintaHoy(); };
+  window.hoyExtra = function (i) { ver('hora'); $('h-p').value = AS.personas[i].n; $('h-f').value = AS.fecha; };
+  window.hoyGuardar = function () {
+    var l = AS.personas.filter(function (p) { return p.d && p.e; }).map(function (p) { return { persona: p.n, estado: p.e }; });
+    if (!l.length) { msg('hy-m', 'av', 'No hay cambios por guardar.'); return; }
+    msg('hy-m', 'av', 'Guardando…');
+    run('api_marcarAsistencia', K, AS.fecha, l).then(function (r) {
+      if (!r.ok) { msg('hy-m', 'er', r.error); return; }
+      cargarHoy(AS.fecha); setTimeout(function () { if ($('hy-m')) msg('hy-m', 'ok', 'Guardado: ' + r.guardadas + ' personas.'); }, 1800);
+    }).catch(function (e) { msg('hy-m', 'er', e.message); });
+  };
+
+  /* ---- SEGUIMIENTO (administrador) ---- */
+  window.cargarSeg = function (f) {
+    $('seg-body').innerHTML = '<div class="card small">Cargando…</div>';
+    run('api_seguimiento', K, f || hoy()).then(function (r) { SEG = r; pintaSeg(); }).catch(function (e) { err('seg-body', e); });
+  };
+  function col(a, b) { return b && a >= b ? '#16a34a' : a > 0 ? '#d97706' : '#dc2626'; }
+  function pintaSeg() {
+    var r = SEG, comp = r.sitios.filter(function (s) { return s.marcadas >= s.total; }).length, tx = 0, tv = 0, tp = 0;
+    r.sitios.forEach(function (s) { tx += s.extras; tv += s.via.t; tp += s.via.pend; });
+    var h = '<div class="card"><h3><span class="ib">' + ic('radar', 20) + '</span>Seguimiento por sitio</h3><div class="row"><div><label>Fecha</label><input type="date" value="' + r.fecha + '" max="' + hoy() + '" onchange="cargarSeg(this.value)"></div><div><label>&nbsp;</label><button class="btn sm sec" onclick="cargarSeg(SEG.fecha)">Actualizar</button></div></div>' +
+      '<div class="sg-k"><div><small>Sitios completos</small><b>' + comp + ' de ' + r.sitios.length + '</b></div><div><small>Horas extra</small><b>' + tx + ' h</b></div><div><small>Viáticos del día</small><b>' + money(tv) + '</b></div><div><small>Recibos por decidir</small><b>' + tp + '</b></div></div></div>';
+    r.sitios.forEach(function (s) {
+      var pc = s.total ? Math.round(100 * s.marcadas / s.total) : 0;
+      h += '<div class="card"><div class="l1"><b>' + esc(s.sitio) + '</b>' + tgs(s.marcadas >= s.total ? 'ok' : s.marcadas ? 'pe' : 'fl', s.marcadas + '/' + s.total + ' marcados') + '</div>' +
+        '<div class="small">' + (s.coord ? 'Coordinador: ' + esc(s.coord) : 'Sin coordinador asignado a este sitio (Ajustes)') + '</div>' +
+        '<div class="sg-bar"><b style="display:block;height:100%;width:' + pc + '%;background:' + col(s.marcadas, s.total) + '"></b></div>' +
+        '<div class="small">Trabajaron ' + s.trabajaron + ' · Horas extra ' + s.extras + ' h · Viáticos ' + s.via.n + ' (' + money(s.via.t) + ')' + (s.via.pend ? ' · ' + s.via.pend + ' por decidir' : '') + '</div>' +
+        (s.sin.length ? '<div class="small" style="margin-top:6px"><b>Sin marcar:</b> ' + s.sin.map(esc).join(', ') + '</div>' : '') +
+        '<div class="sg-h">' + s.hist.map(function (n, j) { return '<span style="background:' + col(n, s.total) + '" title="' + fch(r.dias[j]) + '">' + r.dias[j].slice(8) + '</span>'; }).join('') + '</div><div class="small">Últimos 7 días: verde = completo, ámbar = parcial, rojo = nadie marcó.</div></div>';
+    });
+    $('seg-body').innerHTML = h;
+  }
+
+  /* ---- PREFACTURA: calcular, descargar e imprimir ---- */
+  window.cargarPf = function () {
+    var sit = (typeof L !== 'undefined' && L.sitios) ? L.sitios : [];
+    var h = '<div class="card"><h3><span class="ib">' + ic('file', 20) + '</span>Prefactura por sitio</h3><div class="small">Usa las horas extra y los viáticos cargados por los coordinadores y los precios por cargo de la hoja TARIFAS del libro.</div>' +
+      '<label>Sitio</label><select id="pf-s">' + sit.map(function (s) { return '<option>' + esc(s) + '</option>'; }).join('') + '</select>' +
+      '<div class="hrow2" style="margin-top:10px"><button class="btn sm" onclick="pfCalc()">Calcular</button><button class="btn sm sec" onclick="pfTarifas()">Ver tarifas por cargo</button></div></div><div id="pf-r"></div><div id="pf-t"></div>';
+    $('pf-body').innerHTML = h;
+  };
+  window.pfCalc = function () {
+    var s = $('pf-s').value; $('pf-r').innerHTML = '<div class="card small">Calculando… puede tardar unos segundos.</div>';
+    run('api_paquete', K, s).then(function (r) { if (!r.ok) { err('pf-r', r.error); return; } PK = r; pintaPf(); }).catch(function (e) { err('pf-r', e); });
+  };
+  function pintaPf() {
+    var r = PK, p = r.previa, tv = 0; r.viaticos.forEach(function (v) { tv += v.valor; });
+    var h = '<div class="card"><h3>' + esc(r.sitio) + '</h3><div class="small">Periodo ' + fch(r.desde) + ' → ' + fch(r.hasta) + (p.numero ? ' · ' + esc(p.numero) : '') + '</div>' +
+      '<div class="hrow2 noprint" style="margin-top:8px"><button class="btn sm" onclick="pfCsv()">Descargar CSV</button><button class="btn sm sec" onclick="window.print()">Imprimir</button></div></div>';
+    h += '<div class="card"><h3>Horas extra</h3>' + (p.lineas.length ? '<table class="tb2"><thead><tr><th>Persona</th><th class="r">Diurna</th><th class="r">Nocturna</th><th class="r">Dom/F D</th><th class="r">Dom/F N</th><th class="r">Total</th></tr></thead><tbody>' +
+      p.lineas.map(function (l) { return '<tr><td>' + esc(l.nombre) + '<div class="small">' + esc(l.cargo) + '</div></td>' + l.h.map(function (x) { return '<td class="r">' + (Number(x) || '') + '</td>'; }).join('') + '<td class="r">' + money(l.total) + '</td></tr>'; }).join('') + '</tbody></table>' : '<div class="small">Sin horas extra en el periodo.</div>') +
+      (p.totales || []).map(function (t) { return '<div class="l1" style="margin-top:6px"><span>' + esc(t[0]) + '</span><b>' + (typeof t[1] === 'number' ? money(t[1]) : esc(t[1])) + '</b></div>'; }).join('') + '<div class="small">Cuadre del libro: ' + esc(p.cuadre) + '</div></div>';
+    h += '<div class="card"><h3>Viáticos</h3>' + (r.viaticos.length ? '<table class="tb2"><thead><tr><th>Fecha</th><th>Persona</th><th>Concepto</th><th class="r">Valor</th></tr></thead><tbody>' +
+      r.viaticos.map(function (v) { return '<tr><td>' + fch(v.fecha) + '</td><td>' + esc(v.persona) + '</td><td>' + esc(v.concepto) + (v.cc ? '<div class="small">' + esc(v.cc) + '</div>' : '') + '</td><td class="r">' + money(v.valor) + '</td></tr>'; }).join('') + '</tbody><tfoot><tr><td colspan="3">Total viáticos</td><td class="r">' + money(tv) + '</td></tr></tfoot></table>' : '<div class="small">Sin viáticos en el periodo.</div>') + '</div>';
+    var es = ['TRABAJÓ', 'DESCANSO', 'AUSENTE', 'INCAPACIDAD', 'VACACIONES', 'PERMISO'];
+    h += '<div class="card"><h3>Asistencia del periodo</h3><table class="tb2"><thead><tr><th>Persona</th><th class="r">Trab.</th><th class="r">Desc.</th><th class="r">Aus.</th><th class="r">Inc.</th><th class="r">Vac.</th><th class="r">Perm.</th></tr></thead><tbody>' +
+      r.asistencia.map(function (a) { return '<tr><td>' + esc(a.n) + '</td>' + es.map(function (e) { return '<td class="r">' + (a.est[e] || '') + '</td>'; }).join('') + '</tr>'; }).join('') + '</tbody></table></div>';
+    $('pf-r').innerHTML = h;
+  }
+  function cel(x) { x = String(x == null ? '' : x); return /[;"\n]/.test(x) ? '"' + x.replace(/"/g, '""') + '"' : x; }
+  window.pfCsv = function () {
+    var r = PK, p = r.previa, o = [];
+    o.push(['PREFACTURA', r.sitio, 'Periodo', r.desde + ' a ' + r.hasta]);
+    o.push([]); o.push(['HORAS EXTRA']); o.push(['Persona', 'Cargo', 'Puesto de tarifa', 'H diurna', 'H nocturna', 'H dom/fest diurna', 'H dom/fest nocturna', 'Horas', 'Total']);
+    p.lineas.forEach(function (l) { o.push([l.nombre, l.cargo, l.puesto].concat(l.h, [l.horas, l.total])); });
+    (p.totales || []).forEach(function (t) { o.push([t[0], '', '', '', '', '', '', '', t[1]]); });
+    o.push([]); o.push(['VIATICOS']); o.push(['ID', 'Fecha', 'Persona', 'Concepto', 'Grupo', 'Centro de costo', 'Factura', 'Decision', 'Valor']);
+    var tv = 0; r.viaticos.forEach(function (v) { tv += v.valor; o.push([v.id, v.fecha, v.persona, v.concepto, v.grupo, v.cc, v.factura, v.decision, v.valor]); });
+    o.push(['Total viaticos', '', '', '', '', '', '', '', tv]);
+    o.push([]); o.push(['ASISTENCIA DEL PERIODO']); o.push(['Persona', 'Cargo', 'TRABAJO', 'DESCANSO', 'AUSENTE', 'INCAPACIDAD', 'VACACIONES', 'PERMISO', 'Horas extra']);
+    var es = ['TRABAJÓ', 'DESCANSO', 'AUSENTE', 'INCAPACIDAD', 'VACACIONES', 'PERMISO'];
+    r.asistencia.forEach(function (a) { o.push([a.n, a.cargo].concat(es.map(function (e) { return a.est[e] || 0; }), [a.xh])); });
+    var csv = '﻿' + o.map(function (f) { return f.map(cel).join(';'); }).join('\r\n');
+    var u = URL.createObjectURL(new Blob([csv], { type: 'text/csv;charset=utf-8' })), a = document.createElement('a');
+    a.href = u; a.download = 'Prefactura_' + r.sitio.replace(/[^A-Za-z0-9]+/g, '_') + '_' + r.desde + '_' + r.hasta + '.csv';
+    document.body.appendChild(a); a.click(); setTimeout(function () { URL.revokeObjectURL(u); a.remove(); }, 800);
+  };
+  window.pfTarifas = function () {
+    $('pf-t').innerHTML = '<div class="card small">Cargando tarifas…</div>';
+    run('api_tarifas', K).then(function (r) {
+      TF = r;
+      $('pf-t').innerHTML = '<div class="card"><h3>Tarifas por cargo · costo de 1 hora</h3><table class="tb2"><thead><tr><th>Puesto</th><th class="r">Diurna</th><th class="r">Nocturna</th><th class="r">Dom/F D</th><th class="r">Dom/F N</th></tr></thead><tbody>' +
+        r.tarifas.map(function (t) { return '<tr><td>' + esc(t.puesto) + '</td>' + t.v.map(function (x) { return '<td class="r">' + money(x) + '</td>'; }).join('') + '</tr>'; }).join('') + '</tbody></table>' +
+        '<div class="small" style="margin-top:8px">Para cambiar un precio edita la hoja TARIFAS del libro; la app y las prefacturas lo toman al instante.</div><a class="btn sm sec" style="display:inline-block;margin-top:8px" target="_blank" rel="noopener" href="' + esc(r.url) + '">Abrir TARIFAS en el libro</a></div>';
+    }).catch(function (e) { err('pf-t', e); });
+  };
+})();
 </script></body></html>
